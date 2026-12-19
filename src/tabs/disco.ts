@@ -1,7 +1,7 @@
 import { desktopDir, documentDir, downloadDir, pictureDir } from "@tauri-apps/api/path";
 import { api, erroTexto, type CacheInfo, type DupGrupo, type DupsStatus, type QuarentenaEstado, type SituacaoWiz, type TarefaResultado, type VarreduraStatus, type WizEstado, type WtEstado, type WtLinha } from "../api";
 import { confirmavel } from "../confirma";
-import { cabecalho, el, secao, trocar, type Aba } from "../dom";
+import { avisoFlutuante, cabecalho, el, secao, trocar, type Aba } from "../dom";
 import { barraProgresso, rodando } from "../barra";
 import { gb } from "../format";
 import { ETAPAS_VARREDURA, assinaturaWt, gruposCopias, lerDups, lerVarredura, lerVarreduraWt, medidoHa } from "../progresso";
@@ -41,7 +41,7 @@ async function raizesPadrao(): Promise<string[]> {
 }
 
 export function montar(painel: HTMLElement): Aba {
-  const aviso = el("div", "aviso flutuante");
+  const aviso = avisoFlutuante();
   const varrer = el("button", "btn", "Varrer");
   const estadoVarrer = el("small", "", "Nada é medido até você clicar em Varrer.");
   const caches = el("div", "lista");

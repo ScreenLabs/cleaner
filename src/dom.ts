@@ -35,3 +35,14 @@ export interface Contexto {
   ir(aba: string): void;
   definirParados(quantidade: number): void;
 }
+
+export function avisoFlutuante(ms = 6000): HTMLDivElement {
+  const aviso = el("div", "aviso flutuante");
+  let timer = 0;
+  new MutationObserver(() => {
+    window.clearTimeout(timer);
+    if (aviso.textContent) timer = window.setTimeout(() => (aviso.textContent = ""), ms);
+  }).observe(aviso, { childList: true, characterData: true, subtree: true });
+  aviso.addEventListener("click", () => (aviso.textContent = ""));
+  return aviso;
+}
