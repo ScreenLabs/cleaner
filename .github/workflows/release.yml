@@ -37,7 +37,12 @@ jobs:
           done
       - run: npx tsc --noEmit
       - run: npm test
-      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: cargo test (owner checks skipped, the runner is an elevated admin)
+        run: >-
+          cargo test --manifest-path src-tauri/Cargo.toml --
+          --skip quarentena --skip pasta_criada_ja_nasce --skip pasta_de_dados_atalho
+          --skip clone_goes_to_quarantine --skip junction_inside_worktree
+          --skip linked_worktree_clean_is_removable --skip wt_remover_
       - id: changelog
         shell: bash
         run: |
