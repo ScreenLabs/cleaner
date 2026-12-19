@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- Duplicados também mostra arquivos baixados de novo, como "foto (1).png", mesmo quando o conteúdo é diferente. Você escolhe qual fica.
+
 ## 0.1.1
 
 - O aviso preto da aba Disco agora some sozinho depois de alguns segundos ou com um clique.
