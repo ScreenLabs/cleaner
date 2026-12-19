@@ -23,6 +23,16 @@ const BULK_EXTS: [&str; 3] = ["jar", "mca", "class"];
 pub struct DupFile {
     pub caminho: PathBuf,
     pub modificado: DateTime<Utc>,
+    #[serde(default)]
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TipoGrupo {
+    #[default]
+    Conteudo,
+    Nome,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +40,8 @@ pub struct DupGroup {
     pub bytes: u64,
     pub arquivos: Vec<DupFile>,
     pub manter: usize,
+    #[serde(default)]
+    pub tipo: TipoGrupo,
 }
 
 fn is_reparse(p: &Path) -> bool {
@@ -47,19 +59,26 @@ pub const FASE_LISTANDO: u64 = 1;
 pub const FASE_TAMANHOS: u64 = 2;
 pub const FASE_CONTEUDO: u64 = 3;
 
+#[derive(Default)]
+struct Coleta {
+    por_tamanho: HashMap<u64, Vec<PathBuf>>,
+    todos: Vec<(PathBuf, u64)>,
+}
+
 fn collect(
     roots: &[PathBuf],
     min_bytes: u64,
     cancel: &AtomicBool,
     lidos: &AtomicU64,
     fases: Option<&Progresso>,
-) -> HashMap<u64, Vec<PathBuf>> {
+) -> Coleta {
     marcar(fases, |f| f.etapa(FASE_LISTANDO, 0));
     let mut by_size: HashMap<u64, Vec<PathBuf>> = HashMap::new();
+    let mut todos: Vec<(PathBuf, u64)> = Vec::new();
     let mut stack: Vec<PathBuf> = roots.iter().filter(|r| !is_reparse(r)).cloned().collect();
     while let Some(dir) = stack.pop() {
         if cancel.load(Ordering::Relaxed) {
-            return HashMap::new();
+            return Coleta::default();
         }
         let Ok(read) = std::fs::read_dir(&dir) else { continue };
         for entry in read.flatten() {
@@ -84,6 +103,7 @@ fn collect(
             if len == 0 || len < min_bytes {
                 continue;
             }
+            todos.push((path.clone(), len));
             by_size.entry(len).or_default().push(path);
         }
     }
@@ -98,7 +118,85 @@ fn collect(
         v.retain(|p| link_count(p) <= 1);
         v.len() >= 2
     });
-    by_size
+    todos.sort_by_key(|(p, _)| p.to_string_lossy().to_lowercase());
+    todos.dedup_by_key(|(p, _)| p.to_string_lossy().to_lowercase());
+    Coleta { por_tamanho: by_size, todos }
+}
+
+fn tirar_sufixo(stem: &str) -> Option<&str> {
+    let corpo = stem.strip_suffix(')')?;
+    let abre = corpo.rfind('(')?;
+    let n = &corpo[abre + 1..];
+    let valido = (1..=3).contains(&n.len())
+        && n.bytes().all(|b| b.is_ascii_digit())
+        && n.parse::<u32>().is_ok_and(|v| v >= 1);
+    let base = corpo[..abre].strip_suffix(' ').unwrap_or(&corpo[..abre]);
+    (valido && !base.is_empty()).then_some(base)
+}
+
+fn normalizar_nome(nome: &str) -> (String, bool) {
+    let pontos = nome.match_indices('.').map(|(i, _)| i).filter(|i| *i > 0).rev();
+    for corte in pontos.chain(std::iter::once(nome.len())) {
+        if let Some(base) = tirar_sufixo(&nome[..corte]) {
+            return (format!("{base}{}", &nome[corte..]).to_lowercase(), true);
+        }
+    }
+    (nome.to_lowercase(), false)
+}
+
+fn chave_pasta(p: &Path) -> String {
+    p.parent().map(|d| d.to_string_lossy().to_lowercase()).unwrap_or_default()
+}
+
+fn grupos_por_nome(
+    todos: &[(PathBuf, u64)],
+    conteudo: &HashMap<String, usize>,
+    cancel: &AtomicBool,
+) -> Vec<DupGroup> {
+    let mut mapa: HashMap<(String, String), Vec<(&PathBuf, u64, bool)>> = HashMap::new();
+    for (p, len) in todos {
+        let Some(nome) = p.file_name().map(|n| n.to_string_lossy().into_owned()) else { continue };
+        let (norm, sufixo) = normalizar_nome(&nome);
+        mapa.entry((chave_pasta(p), norm)).or_default().push((p, *len, sufixo));
+    }
+    let mut out = Vec::new();
+    for (_, membros) in mapa {
+        if cancel.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
+        if membros.len() < 2 || !membros.iter().any(|m| m.2) {
+            continue;
+        }
+        let membros: Vec<_> = membros.into_iter().filter(|m| link_count(m.0) <= 1).collect();
+        if membros.len() < 2 || !membros.iter().any(|m| m.2) {
+            continue;
+        }
+        let ids: Vec<Option<usize>> =
+            membros.iter().map(|m| conteudo.get(&m.0.to_string_lossy().to_lowercase()).copied()).collect();
+        if let Some(Some(primeiro)) = ids.first()
+            && ids.iter().all(|i| *i == Some(*primeiro))
+        {
+            continue;
+        }
+        let mut arquivos: Vec<DupFile> = membros
+            .iter()
+            .filter_map(|m| dup_file(m.0.clone()).map(|f| DupFile { bytes: m.1, ..f }))
+            .collect();
+        if arquivos.len() < 2 {
+            continue;
+        }
+        arquivos.sort_by(|a, b| a.caminho.cmp(&b.caminho));
+        let manter = arquivos
+            .iter()
+            .enumerate()
+            .max_by_key(|(i, f)| (f.modificado, std::cmp::Reverse(*i)))
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        let bytes = arquivos.iter().enumerate().filter(|(i, _)| *i != manter).map(|(_, f)| f.bytes).sum();
+        out.push(DupGroup { bytes, arquivos, manter, tipo: TipoGrupo::Nome });
+    }
+    out.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.arquivos[0].caminho.cmp(&b.arquivos[0].caminho)));
+    out
 }
 
 fn hash_file(path: &Path, limit: Option<usize>, cancel: &AtomicBool) -> Option<[u8; 32]> {
@@ -137,8 +235,9 @@ fn split_by_hash(paths: Vec<PathBuf>, limit: Option<usize>, cancel: &AtomicBool,
 }
 
 fn dup_file(p: PathBuf) -> Option<DupFile> {
-    let modified = std::fs::metadata(&p).ok()?.modified().ok()?;
-    Some(DupFile { caminho: p, modificado: modified.into() })
+    let meta = std::fs::metadata(&p).ok()?;
+    let modified = meta.modified().ok()?;
+    Some(DupFile { caminho: p, modificado: modified.into(), bytes: meta.len() })
 }
 
 pub fn find(roots: &[PathBuf], min_bytes: u64, cancel: &AtomicBool) -> Vec<DupGroup> {
@@ -153,7 +252,8 @@ pub fn find_counting(
     fases: Option<&Progresso>,
 ) -> Vec<DupGroup> {
     let mut groups = Vec::new();
-    let candidatos = collect(roots, min_bytes, cancel, lidos, fases);
+    let coleta = collect(roots, min_bytes, cancel, lidos, fases);
+    let candidatos = coleta.por_tamanho;
     let total: usize = candidatos.values().map(|v| v.len()).sum();
     marcar(fases, |f| f.etapa(FASE_CONTEUDO, total as u64));
     for (size, paths) in candidatos {
@@ -173,7 +273,7 @@ pub fn find_counting(
                 }
                 arquivos.sort_by(|a, b| a.caminho.cmp(&b.caminho));
                 let manter = default_keep(&arquivos);
-                groups.push(DupGroup { bytes: size, arquivos, manter });
+                groups.push(DupGroup { bytes: size, arquivos, manter, tipo: TipoGrupo::Conteudo });
             }
         }
         if cancel.load(Ordering::Relaxed) {
@@ -185,6 +285,17 @@ pub fn find_counting(
         let wb = b.bytes * (b.arquivos.len() as u64 - 1);
         wb.cmp(&wa).then_with(|| a.arquivos[0].caminho.cmp(&b.arquivos[0].caminho))
     });
+    let mut conteudo: HashMap<String, usize> = HashMap::new();
+    for (i, g) in groups.iter().enumerate() {
+        for f in &g.arquivos {
+            conteudo.insert(f.caminho.to_string_lossy().to_lowercase(), i);
+        }
+    }
+    let nomes = grupos_por_nome(&coleta.todos, &conteudo, cancel);
+    if cancel.load(Ordering::Relaxed) {
+        return Vec::new();
+    }
+    groups.extend(nomes);
     groups
 }
 
@@ -248,6 +359,7 @@ mod tests {
         DupFile {
             caminho: PathBuf::from(path),
             modificado: DateTime::from_timestamp(secs, 0).unwrap(),
+            bytes: 0,
         }
     }
 
@@ -421,5 +533,94 @@ mod tests {
         let hit: Vec<_> = items.into_iter().filter(|i| i.name.to_string_lossy() == name).collect();
         assert_eq!(hit.len(), 1);
         trash::os_limited::purge_all(hit).unwrap();
+    }
+
+    fn set_mtime(p: &Path, secs: u64) {
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        fs::OpenOptions::new().write(true).open(p).unwrap().set_modified(t).unwrap();
+    }
+
+    fn por_tipo(g: &[DupGroup], t: TipoGrupo) -> Vec<&DupGroup> {
+        g.iter().filter(|x| x.tipo == t).collect()
+    }
+
+    #[test]
+    fn nome_agrupa_baixado_de_novo_com_conteudo_diferente() {
+        let (_t, r) = root();
+        put(&r.join("a.pdf"), b"primeiro");
+        put(&r.join("a (1).pdf"), b"segundo!!!");
+        set_mtime(&r.join("a.pdf"), 1_000_000);
+        set_mtime(&r.join("a (1).pdf"), 2_000_000);
+        let g = find(&[r.clone()], 1, &no_cancel());
+        assert_eq!(g.len(), 1);
+        assert_eq!(g[0].tipo, TipoGrupo::Nome);
+        assert_eq!(g[0].arquivos.len(), 2);
+        assert!(g[0].arquivos[g[0].manter].caminho.ends_with("a (1).pdf"));
+        assert_eq!(g[0].bytes, 8);
+    }
+
+    #[test]
+    fn nome_ignora_grupo_ja_coberto_pelo_conteudo() {
+        let (_t, r) = root();
+        put(&r.join("a.pdf"), b"mesmo");
+        put(&r.join("a(2).pdf"), b"mesmo");
+        let g = find(&[r], 1, &no_cancel());
+        assert_eq!(g.len(), 1);
+        assert_eq!(g[0].tipo, TipoGrupo::Conteudo);
+    }
+
+    #[test]
+    fn nome_parcialmente_igual_mostra_os_dois_grupos() {
+        let (_t, r) = root();
+        put(&r.join("a.pdf"), b"mesmo");
+        put(&r.join("a (1).pdf"), b"mesmo");
+        put(&r.join("a (2).pdf"), b"diferente");
+        let g = find(&[r], 1, &no_cancel());
+        assert_eq!(por_tipo(&g, TipoGrupo::Conteudo).len(), 1);
+        let nomes = por_tipo(&g, TipoGrupo::Nome);
+        assert_eq!(nomes.len(), 1);
+        assert_eq!(nomes[0].arquivos.len(), 3);
+        assert_eq!(g.last().unwrap().tipo, TipoGrupo::Nome);
+    }
+
+    #[test]
+    fn nome_nao_agrupa_entre_pastas() {
+        let (_t, r) = root();
+        put(&r.join("x").join("a.pdf"), b"um");
+        put(&r.join("y").join("a (1).pdf"), b"dois");
+        assert!(find(&[r], 1, &no_cancel()).is_empty());
+    }
+
+    #[test]
+    fn nome_exige_sufixo_numerico_de_1_a_999() {
+        let (_t, r) = root();
+        put(&r.join("relatorio.pdf"), b"um");
+        put(&r.join("relatorio (final).pdf"), b"dois");
+        put(&r.join("a.pdf"), b"tres");
+        put(&r.join("a (1000).pdf"), b"quatro");
+        put(&r.join("b.pdf"), b"cinco");
+        put(&r.join("b (0).pdf"), b"seis");
+        assert!(find(&[r], 1, &no_cancel()).is_empty());
+    }
+
+    #[test]
+    fn nome_ignora_maiusculas_e_aceita_sem_extensao() {
+        let (_t, r) = root();
+        put(&r.join("A.PDF"), b"um");
+        put(&r.join("a (1).pdf"), b"dois");
+        put(&r.join("LEIA"), b"tres");
+        put(&r.join("leia(3)"), b"quatro");
+        let g = find(&[r], 1, &no_cancel());
+        assert_eq!(g.len(), 2);
+        assert!(g.iter().all(|x| x.tipo == TipoGrupo::Nome && x.arquivos.len() == 2));
+    }
+
+    #[test]
+    fn normalizar_nome_casos() {
+        assert_eq!(normalizar_nome("foo (1).tar.gz"), ("foo.tar.gz".into(), true));
+        assert_eq!(normalizar_nome("foo(12).txt"), ("foo.txt".into(), true));
+        assert_eq!(normalizar_nome("Foo (999)"), ("foo".into(), true));
+        assert_eq!(normalizar_nome("foo (1000).txt"), ("foo (1000).txt".into(), false));
+        assert_eq!(normalizar_nome("(1).txt"), ("(1).txt".into(), false));
     }
 }

@@ -656,7 +656,12 @@ pub fn apagar_dups(s: &AppState, caminhos: &[PathBuf]) -> Result<String, String>
     let mut feitos: Vec<PathBuf> = Vec::new();
     let mut bytes = 0u64;
     let mut falha: Option<String> = None;
+    let mut ausentes: Vec<PathBuf> = Vec::new();
     for c in caminhos {
+        if std::fs::symlink_metadata(c).is_err() {
+            ausentes.push(c.clone());
+            continue;
+        }
         match dups::delete_to_recycle(std::slice::from_ref(c)) {
             Ok(b) => {
                 bytes += b;
@@ -670,15 +675,18 @@ pub fn apagar_dups(s: &AppState, caminhos: &[PathBuf]) -> Result<String, String>
     }
     if !feitos.is_empty() {
         s.registrar("apagou duplicados", format!("{} arquivos", feitos.len()), bytes);
+    }
+    if !feitos.is_empty() || !ausentes.is_empty() {
         let mut d = s.dups();
         for g in d.grupos.iter_mut() {
-            g.arquivos.retain(|f| !feitos.contains(&f.caminho));
+            g.arquivos.retain(|f| !feitos.contains(&f.caminho) && !ausentes.contains(&f.caminho));
         }
         d.grupos.retain(|g| g.arquivos.len() > 1);
     }
+    let sumiram = if ausentes.is_empty() { String::new() } else { format!("; {} já não existiam", ausentes.len()) };
     match falha {
-        Some(e) => Err(format!("{e}; {} arquivos foram para a Lixeira", feitos.len())),
-        None => Ok(format!("{} arquivos na Lixeira, {} liberados", feitos.len(), mb(bytes))),
+        Some(e) => Err(format!("{e}; {} arquivos foram para a Lixeira{sumiram}", feitos.len())),
+        None => Ok(format!("{} arquivos na Lixeira, {} liberados{sumiram}", feitos.len(), mb(bytes))),
     }
 }
 
@@ -1130,8 +1138,9 @@ mod tests {
         let t: DateTime<Utc> = "2026-12-18T12:00:00Z".parse().unwrap();
         DupGroup {
             bytes: 1,
-            arquivos: paths.iter().map(|p| dups::DupFile { caminho: PathBuf::from(p), modificado: t }).collect(),
+            arquivos: paths.iter().map(|p| dups::DupFile { caminho: PathBuf::from(p), modificado: t, bytes: 1 }).collect(),
             manter: 0,
+            tipo: dups::TipoGrupo::Conteudo,
         }
     }
 

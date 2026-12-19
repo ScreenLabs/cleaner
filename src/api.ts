@@ -130,9 +130,11 @@ export interface CleanResult {
 export interface DupArquivo {
   caminho: string;
   modificado: string;
+  bytes?: number;
 }
 
 export interface DupGrupo {
+  tipo?: "conteudo" | "nome";
   bytes: number;
   arquivos: DupArquivo[];
   manter: number;

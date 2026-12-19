@@ -25,8 +25,26 @@ function extensao(caminho: string): string {
   return i > 0 ? nome.slice(i + 1).toLowerCase() : "";
 }
 
+function algumIgual(g: DupGrupo, todos: DupGrupo[]): boolean {
+  const nomes = new Set(g.arquivos.map((f) => f.caminho));
+  return todos.some((o) => o.tipo !== "nome" && o.arquivos.filter((f) => nomes.has(f.caminho)).length > 1);
+}
+
+export function tituloGrupo(g: DupGrupo, todos: DupGrupo[], liberado: number): string {
+  if (g.tipo === "nome") {
+    const parte = algumIgual(g, todos) ? "parte igual" : "conteúdo diferente";
+    return `Baixado de novo · ${g.arquivos.length} arquivos · ${parte} · libera ${gb(liberado)}`;
+  }
+  return `${g.arquivos.length} cópias de ${gb(g.bytes)} · libera ${gb(liberado)}`;
+}
+
+function liberaBytes(g: DupGrupo, lista: string[]): number {
+  if (g.tipo === "nome") return g.arquivos.filter((f) => lista.includes(f.caminho)).reduce((t, f) => t + (f.bytes ?? 0), 0);
+  return g.bytes * lista.length;
+}
+
 export function bulkAllowed(g: DupGrupo): boolean {
-  return g.arquivos.length > 0 && g.arquivos.every((f) => BULK_EXTS.includes(extensao(f.caminho)));
+  return g.tipo !== "nome" && g.arquivos.length > 0 && g.arquivos.every((f) => BULK_EXTS.includes(extensao(f.caminho)));
 }
 
 function aparar(p: string): string {
@@ -646,12 +664,13 @@ export function montar(painel: HTMLElement): Aba {
         desenharGrupos();
       });
       const data = new Date(f.modificado).toLocaleDateString("pt-BR");
-      return el("label", "row", el("span", "esq", radio, el("span", "", el("div", "", f.caminho), el("small", "", `alterado em ${data}`))));
+      const tamanho = g.tipo === "nome" ? ` · ${gb(f.bytes ?? 0)}` : "";
+      return el("label", "row", el("span", "esq", radio, el("span", "", el("div", "", f.caminho), el("small", "", `alterado em ${data}${tamanho}`))));
     });
     const botao = el("button", "btn g", "Mandar extras pra Lixeira");
     botao.disabled = apagando;
     confirmavel(botao, "Mandar extras pra Lixeira", () => `Confirmar? (${lista.length} arquivos)`, () => void apagar(lista));
-    const total = el("small", "", `${g.arquivos.length} cópias de ${gb(g.bytes)} · libera ${gb(g.bytes * lista.length)}`);
+    const total = el("small", "", tituloGrupo(g, status?.grupos ?? [], liberaBytes(g, lista)));
     return el("div", "grupo", el("div", "row", total, botao), ...arquivos);
   }
 
