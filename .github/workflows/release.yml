@@ -1,0 +1,66 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: version matches tag
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          conf=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          pkg=$(node -p "require('./package.json').version")
+          crate=$(grep -m1 '^version' src-tauri/Cargo.toml | sed -E 's/.*"(.*)".*/\1/')
+          for v in "$conf" "$pkg" "$crate"; do
+            if [ "$v" != "$version" ]; then
+              echo "tag $version does not match versions: tauri.conf.json=$conf package.json=$pkg Cargo.toml=$crate"
+              exit 1
+            fi
+          done
+      - run: npx tsc --noEmit
+      - run: npm test
+      - run: cargo test --manifest-path src-tauri/Cargo.toml
+      - id: changelog
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          notes=$(tr -d '\r' < CHANGELOG.md | awk -v head="## $version" '$0 == head { on = 1; next } /^## / { on = 0 } on')
+          if [ -z "$(printf '%s' "$notes" | tr -d '[:space:]')" ]; then
+            echo "CHANGELOG.md has no section for $version"
+            exit 1
+          fi
+          {
+            echo "body<<CHANGELOG_EOF"
+            printf '%s\n\n' "$notes"
+            echo "Instale o setup abaixo. Versões instaladas recebem as próximas atualizações sozinhas."
+            echo "CHANGELOG_EOF"
+          } >> "$GITHUB_OUTPUT"
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Cleaner ${{ github.ref_name }}
+          releaseBody: ${{ steps.changelog.outputs.body }}
+          includeUpdaterJson: true
+          args: --config src-tauri/tauri.release.conf.json
