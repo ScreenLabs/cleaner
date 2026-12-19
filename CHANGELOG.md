@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- O aviso preto da aba Disco agora some sozinho depois de alguns segundos ou com um clique.
+
 ## 0.1.0
 
 - Primeira versão: o Cleaner fica na bandeja e acompanha memória e disco do PC.
