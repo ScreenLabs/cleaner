@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Compilações pesadas (Gradle, Kotlin e Rust) rodam com prioridade menor e deixam núcleos livres, para a tela e o mouse não travarem durante um build. Dá para desligar ou mudar a quantidade em Ajustes.
+
 ## 0.1.2
 
 - Duplicados também mostra arquivos baixados de novo, como "foto (1).png", mesmo quando o conteúdo é diferente. Você escolhe qual fica.
