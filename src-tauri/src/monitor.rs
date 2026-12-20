@@ -41,6 +41,7 @@ pub struct Estado {
     pub regras: Rules,
     pub resumo: String,
     pub teto_encolheu_em: Option<DateTime<Utc>>,
+    pub freados: usize,
 }
 
 impl Estado {
@@ -56,6 +57,7 @@ impl Estado {
             regras: regras.sanitized(),
             resumo: "tudo ok".into(),
             teto_encolheu_em: None,
+            freados: 0,
         }
     }
 }
@@ -98,6 +100,9 @@ pub trait Acoes: Send + Sync {
     fn encerrando(&self, _pid: u32, _created: DateTime<Utc>) -> bool {
         false
     }
+    fn frear(&self, _pid: u32, _created: DateTime<Utc>, _livres: u32) -> Result<bool, String> {
+        Ok(false)
+    }
     fn limpar(&self, rules: &Rules) -> Vec<(String, CleanResult)>;
     fn caches(&self, rules: &Rules) -> Vec<CacheInfo>;
 }
@@ -132,6 +137,10 @@ impl Acoes for RealAcoes {
 
     fn encerrando(&self, pid: u32, created: DateTime<Utc>) -> bool {
         kill::encerrando(pid, created)
+    }
+
+    fn frear(&self, pid: u32, created: DateTime<Utc>, livres: u32) -> Result<bool, String> {
+        crate::freio::aplicar(pid, created, livres)
     }
 
     fn limpar(&self, rules: &Rules) -> Vec<(String, CleanResult)> {
@@ -316,6 +325,7 @@ pub struct Motor {
     procs_ok: bool,
     job: Option<Receiver<ResultadoJob>>,
     tentados: HashSet<Chave>,
+    freados: HashSet<Chave>,
     liberou_pendente: (usize, u64),
     teto_avisado: Option<(Mono, f64)>,
     ultimo_envio: HashMap<&'static str, Mono>,
@@ -349,6 +359,7 @@ impl Motor {
             procs_ok: true,
             job: None,
             tentados: HashSet::new(),
+            freados: HashSet::new(),
             liberou_pendente: (0, 0),
             teto_avisado: None,
             ultimo_envio: HashMap::new(),
@@ -482,7 +493,12 @@ impl Motor {
                 let grupos = group_by_app(&p);
                 let vivos: HashSet<Chave> = p.iter().map(|x| (x.pid, x.created)).collect();
                 self.tentados.retain(|k| vivos.contains(k));
+                self.freados.retain(|k| vivos.contains(k));
+                if rules.freio_compilacao {
+                    self.frear_compilacoes(&p, rules);
+                }
                 let mut e = escrever(&self.estado);
+                e.freados = self.freados.len();
                 e.procs = p;
                 e.grupos = grupos;
                 e.mortos = mortos;
@@ -496,6 +512,18 @@ impl Motor {
                 self.procs_ok = true;
             }
             Err(_) => self.procs_ok = false,
+        }
+    }
+
+    fn frear_compilacoes(&mut self, procs: &[ProcessInfo], rules: &Rules) {
+        let livres = rules.nucleos_livres.clamp(1, 32) as u32;
+        for p in procs.iter().filter(|p| crate::freio::alvo(p, &rules.never_touch)) {
+            if !self.freados.insert((p.pid, p.created)) {
+                continue;
+            }
+            if let Err(e) = self.acoes.frear(p.pid, p.created, livres) {
+                crate::diag!("não foi possível segurar {} (pid {}): {e}", p.name, p.pid);
+            }
         }
     }
 
@@ -814,6 +842,7 @@ mod tests {
         negar: bool,
         presos: Vec<u32>,
         dorme_ms: u64,
+        freios: Vec<(u32, u32)>,
     }
 
     struct FakeAcoes(Arc<Mutex<Calls>>);
@@ -840,6 +869,11 @@ mod tests {
             let mut c = self.0.lock().unwrap();
             c.caches += 1;
             c.cache_list.clone()
+        }
+
+        fn frear(&self, pid: u32, _created: DateTime<Utc>, livres: u32) -> Result<bool, String> {
+            self.0.lock().unwrap().freios.push((pid, livres));
+            Ok(true)
         }
     }
 
@@ -937,6 +971,51 @@ mod tests {
 
     fn titulos(h: &H) -> Vec<String> {
         h.notas.lock().unwrap().iter().map(|n| n.titulo.clone()).collect()
+    }
+
+    fn rustc(pid: u32) -> ProcessInfo {
+        proc_(pid, "rustc.exe", "C:\\cargo\\rustc.exe", "rustc --crate-name x", Duration::minutes(1))
+    }
+
+    #[test]
+    fn throttles_build_processes_once() {
+        let mut h = harness(false, m(t0(), 50, 100, 100));
+        h.fontes.lock().unwrap().procs = Some(vec![gradle(1), minecraft(2), rustc(3)]);
+        tk(&mut h, 0);
+        tk(&mut h, 15);
+        tk(&mut h, 30);
+        assert_eq!(h.calls.lock().unwrap().freios, vec![(1, 4), (3, 4)]);
+        assert_eq!(h.estado.read().unwrap().freados, 2);
+    }
+
+    #[test]
+    fn throttle_forgets_exited_processes() {
+        let mut h = harness(false, m(t0(), 50, 100, 100));
+        h.fontes.lock().unwrap().procs = Some(vec![rustc(3)]);
+        tk(&mut h, 0);
+        h.fontes.lock().unwrap().procs = Some(Vec::new());
+        tk(&mut h, 15);
+        assert_eq!(h.estado.read().unwrap().freados, 0);
+    }
+
+    #[test]
+    fn throttle_respects_rules() {
+        let mut h = harness(false, m(t0(), 50, 100, 100));
+        atualizar_regras(&h.estado, Rules { freio_compilacao: false, ..Rules::default() });
+        h.fontes.lock().unwrap().procs = Some(vec![gradle(1), rustc(3)]);
+        tk(&mut h, 0);
+        assert!(h.calls.lock().unwrap().freios.is_empty());
+        atualizar_regras(&h.estado, Rules { nucleos_livres: 6, never_touch: vec!["rustc.exe".into()], ..Rules::default() });
+        tk(&mut h, 15);
+        assert_eq!(h.calls.lock().unwrap().freios, vec![(1, 6)]);
+    }
+
+    #[test]
+    fn simulation_never_throttles() {
+        let mut h = harness(true, m(t0(), 50, 100, 100));
+        h.fontes.lock().unwrap().procs = Some(vec![gradle(1), rustc(3)]);
+        tk(&mut h, 0);
+        assert!(h.calls.lock().unwrap().freios.is_empty());
     }
 
     #[test]

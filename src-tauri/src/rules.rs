@@ -30,6 +30,8 @@ pub struct Rules {
     pub ignorar_projetos: Vec<String>,
     pub permitir_remover_clones: bool,
     pub copias_inatividade_dias: i64,
+    pub freio_compilacao: bool,
+    pub nucleos_livres: i64,
 }
 
 impl Default for Rules {
@@ -64,6 +66,8 @@ impl Default for Rules {
             ignorar_projetos: Vec::new(),
             permitir_remover_clones: false,
             copias_inatividade_dias: 7,
+            freio_compilacao: true,
+            nucleos_livres: 4,
         }
     }
 }
@@ -89,6 +93,7 @@ impl Rules {
             gradle_tmp_days: self.gradle_tmp_days.clamp(1, 3650),
             agent_logs_days: self.agent_logs_days.clamp(1, 3650),
             copias_inatividade_dias: self.copias_inatividade_dias.clamp(1, 3650),
+            nucleos_livres: self.nucleos_livres.clamp(1, 32),
             ..self.clone()
         }
     }
@@ -211,9 +216,14 @@ mod tests {
             gradle_tmp_days: -1,
             agent_logs_days: i64::MAX,
             copias_inatividade_dias: 0,
+            nucleos_livres: 0,
             ..Rules::default()
         }
         .sanitized();
+        assert_eq!(r.nucleos_livres, 1);
+        assert_eq!(Rules { nucleos_livres: 999, ..Rules::default() }.sanitized().nucleos_livres, 32);
+        assert!(Rules::default().freio_compilacao);
+        assert_eq!(Rules::default().nucleos_livres, 4);
         assert_eq!(r.copias_inatividade_dias, 1);
         assert!(!Rules::default().permitir_remover_clones);
         assert_eq!(Rules::default().copias_inatividade_dias, 7);

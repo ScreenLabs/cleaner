@@ -195,6 +195,8 @@ export interface Regras {
   ignorar_projetos: string[];
   permitir_remover_clones: boolean;
   copias_inatividade_dias: number;
+  freio_compilacao: boolean;
+  nucleos_livres: number;
 }
 
 export interface EstadoAtualizacao {

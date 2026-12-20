@@ -173,7 +173,7 @@ const respostas: Record<string, (a: Record<string, unknown>) => unknown> = {
     commit_trigger_pct: 90, disk_trigger_gb: 20, notify_cooldown_min: 30, commit_shrink_gb: 4,
     auto_gradle: true, auto_kotlin: true, auto_git: true, auto_claude: false, auto_caches: true,
     git_min_age_min: 60, claude_min_age_days: 3, idle_cpu_secs: 0.05, daemon_idle_min: 5, claude_idle_min: 30,
-    temp_days: 2, gradle_tmp_days: 3, agent_logs_days: 30, full_caches: ["%LOCALAPPDATA%\\npm-cache"], never_touch: [], pastas_projetos: [], ignorar_projetos: [], permitir_remover_clones: false, copias_inatividade_dias: 7,
+    temp_days: 2, gradle_tmp_days: 3, agent_logs_days: 30, full_caches: ["%LOCALAPPDATA%\\npm-cache"], never_touch: [], pastas_projetos: [], ignorar_projetos: [], permitir_remover_clones: false, copias_inatividade_dias: 7, freio_compilacao: true, nucleos_livres: 4,
   }),
   salvar_regras: () => null,
   tarefa: () => espera(5000, { ok: true, mensagem: "[simulação] nada feito", precisa_reiniciar: false }),

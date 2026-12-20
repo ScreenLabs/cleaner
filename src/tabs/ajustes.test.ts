@@ -26,6 +26,8 @@ const base: Regras = {
   ignorar_projetos: [],
   permitir_remover_clones: false,
   copias_inatividade_dias: 7,
+  freio_compilacao: true,
+  nucleos_livres: 4,
 };
 
 describe("ajustes", () => {

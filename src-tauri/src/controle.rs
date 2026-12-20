@@ -187,7 +187,7 @@ pub fn feito_hoje(itens: &[HistoryEntry], agora: DateTime<Local>) -> Value {
 }
 
 fn status(s: &AppState) -> Value {
-    let (m, regras, resumo, presos, presos_bytes, parados) = {
+    let (m, regras, resumo, presos, presos_bytes, parados, freados) = {
         let e = s.ler();
         (
             e.atual.clone(),
@@ -196,6 +196,7 @@ fn status(s: &AppState) -> Value {
             e.presos.len(),
             e.presos.iter().map(|p| p.private_bytes).sum::<u64>(),
             e.mortos.len(),
+            e.freados,
         )
     };
     let memoria = m.as_ref().map(|m| {
@@ -220,6 +221,7 @@ fn status(s: &AppState) -> Value {
         "disco_c": disco,
         "parados": parados,
         "presos": { "quantidade": presos, "bytes": presos_bytes },
+        "compilacoes_seguradas": freados,
         "hoje": feito_hoje(&history::read(&s.data_dir, HISTORICO_HOJE), Local::now()),
         "limites": { "memoria_pct": regras.commit_trigger_pct, "disco_livre_gb": regras.disk_trigger_gb },
     })

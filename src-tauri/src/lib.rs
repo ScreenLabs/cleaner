@@ -6,6 +6,7 @@ pub mod commands;
 pub mod controle;
 pub mod copias;
 pub mod diag;
+pub mod freio;
 pub mod cleanup;
 pub mod dups;
 pub mod history;

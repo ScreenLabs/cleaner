@@ -90,6 +90,19 @@ const SECOES: Secao[] = [
         ajuda: "Apaga arquivos temporários seguros quando o disco fica cheio.",
         tipo: "bool",
       },
+      {
+        chave: "freio_compilacao",
+        rotulo: "Segurar compilações pesadas",
+        ajuda: "Gradle, Kotlin e Rust rodam com prioridade menor e sem usar todos os núcleos. Assim a tela e o mouse não travam durante um build.",
+        tipo: "bool",
+      },
+      {
+        chave: "nucleos_livres",
+        rotulo: "Núcleos sempre livres para o Windows",
+        ajuda: "Quantos núcleos do processador as compilações deixam de usar. Mais núcleos livres deixam o PC mais leve e o build mais lento.",
+        tipo: "inteiro",
+        unidade: "núcleos",
+      },
     ],
   },
   {
